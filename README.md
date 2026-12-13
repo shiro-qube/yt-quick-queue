@@ -45,6 +45,8 @@
 
 ```text
 yt-quick-queue/
+├── README.md
+├── LICENSE
 ├── manifest.json
 ├── content.js
 ├── styles.css
@@ -108,6 +110,8 @@ Issues and Pull Requests are welcome!
 
 ```text
 yt-quick-queue/
+├── README.md
+├── LICENSE
 ├── manifest.json
 ├── content.js
 ├── styles.css
