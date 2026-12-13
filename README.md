@@ -104,6 +104,20 @@ Issues and Pull Requests are welcome!
 4. 左上の **「パッケージ化されていない拡張機能を読み込む」** をクリックし、`yt-quick-queue` フォルダを選択します。
 5. すでに開いているYouTubeのタブがある場合は再読み込み（`F5`）してからお試しください。
 
+### ディレクトリ構造
+
+```text
+yt-quick-queue/
+├── manifest.json
+├── content.js
+├── styles.css
+└── _locales/
+    ├── en/
+    │   └── messages.json
+    └── ja/
+        └── messages.json
+```
+
 ### コントリビュート（貢献）
 
 バグ報告・改善提案・Pull Requestを歓迎します！
