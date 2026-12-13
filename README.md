@@ -122,7 +122,7 @@ yt-quick-queue/
         └── messages.json
 ```
 
-### コントリビュート（貢献）
+### コントリビュート
 
 バグ報告・改善提案・Pull Requestを歓迎します！
 - **通知言語の追加:** `_locales/en/messages.json` を参考に、`_locales/<言語コード>/messages.json` を追加するだけで新しい言語に対応できます（`content.js` の編集は不要です）。
