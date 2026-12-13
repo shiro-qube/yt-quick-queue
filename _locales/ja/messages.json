@@ -1,0 +1,17 @@
+{
+  "extName": {
+    "message": "YouTube クイックキュー & 後で見る"
+  },
+  "extDescription": {
+    "message": "Shift + 右クリックでキューに追加、Alt + 右クリックで「後で見る」に素早く追加します。"
+  },
+  "addedToQueue": {
+    "message": "キューに追加しました"
+  },
+  "addedToWatchLater": {
+    "message": "「後で見る」に保存しました"
+  },
+  "actionFailed": {
+    "message": "この動画では操作できません"
+  }
+}

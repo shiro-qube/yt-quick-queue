@@ -1,0 +1,36 @@
+html.yt-qq-hide-menu ytd-popup-container tp-yt-iron-dropdown,
+html.yt-qq-hide-menu ytd-popup-container yt-sheet-view-model,
+html.yt-qq-hide-menu ytd-popup-container yt-contextual-sheet-layout,
+html.yt-qq-hide-menu yt-contextual-sheet-layout {
+  opacity: 0 !important;
+  pointer-events: none !important;
+  transition: none !important;
+}
+
+.yt-qq-toast {
+  position: fixed;
+  z-index: 2147483647;
+  padding: 6px 12px;
+  border-radius: 6px;
+  background-color: rgba(15, 15, 15, 0.94);
+  color: #ffffff;
+  font-family: "Roboto", "YouTube Sans", sans-serif;
+  font-size: 12px;
+  font-weight: 500;
+  line-height: 1.4;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(4px);
+  transition: opacity 0.15s ease, transform 0.15s ease;
+}
+
+.yt-qq-toast.yt-qq-toast--show {
+  opacity: 1;
+  transform: translateY(0);
+}
+
+.yt-qq-toast.yt-qq-toast--error {
+  background-color: rgba(180, 35, 24, 0.95);
+}

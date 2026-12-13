@@ -1,0 +1,17 @@
+{
+  "extName": {
+    "message": "YouTube Quick Queue & Watch Later"
+  },
+  "extDescription": {
+    "message": "Shift + Right-click to add to queue, Alt + Right-click to save to Watch Later on YouTube."
+  },
+  "addedToQueue": {
+    "message": "Added to queue"
+  },
+  "addedToWatchLater": {
+    "message": "Saved to Watch Later"
+  },
+  "actionFailed": {
+    "message": "Option not available for this video"
+  }
+}
