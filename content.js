@@ -2,7 +2,10 @@
   "use strict";
 
   const CONFIG = {
-    menuTimeoutMs: 1800
+    menuTimeoutMs: 1800,
+    syncDebounceMs: 180,
+    storageKeyWatchLater: "yt_qq_watch_later_ids_v1",
+    storageKeyQueue: "yt_qq_queue_ids_v1"
   };
 
   const VIDEO_CARD_SELECTORS = [
@@ -16,6 +19,14 @@
     "ytd-playlist-video-renderer",
     "ytd-playlist-panel-video-renderer"
   ].join(",");
+
+  const THUMBNAIL_HOST_SELECTORS = [
+    ".yt-lockup-view-model__content-image",
+    "yt-thumbnail-view-model",
+    ".shortsLockupViewModelHostThumbnailParentContainer",
+    "ytd-thumbnail",
+    "a#thumbnail"
+  ];
 
   const MENU_BUTTON_SELECTORS = [
     "div.yt-lockup-metadata-view-model__menu-button button-view-model button",
@@ -76,12 +87,140 @@
       "tonton nanti",
       "xem sau",
       "ดูภายหลัง"
+    ],
+    removeHints: [
+      "削除",
+      "remove",
+      "eliminar",
+      "quitar",
+      "supprimer",
+      "entfernen",
+      "remover",
+      "удалить",
+      "rimuovi",
+      "hapus",
+      "xóa",
+      "ลบ",
+      "삭제",
+      "删除",
+      "刪除"
     ]
   };
 
   let isRunning = false;
   let lastHandledTimestamp = 0;
   let suppressNextAltKeyup = false;
+
+  // 状態管理用
+  let watchLaterIds = loadIdSet(localStorage, CONFIG.storageKeyWatchLater);
+  let queueIds = loadIdSet(sessionStorage, CONFIG.storageKeyQueue);
+  let previousWlPageIds = new Set();
+  let syncTimer = null;
+
+  // --- ストレージ管理 ---
+
+  function loadIdSet(storage, key) {
+    try {
+      const raw = storage.getItem(key);
+      if (!raw) return new Set();
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) ? new Set(parsed) : new Set();
+    } catch {
+      return new Set();
+    }
+  }
+
+  function saveIdSet(storage, key, set) {
+    try {
+      storage.setItem(key, JSON.stringify(Array.from(set)));
+    } catch {
+      // ストレージ制限時はメモリ上のみ維持
+    }
+  }
+
+  function saveWatchLaterIds() {
+    saveIdSet(localStorage, CONFIG.storageKeyWatchLater, watchLaterIds);
+  }
+
+  function saveQueueIds() {
+    saveIdSet(sessionStorage, CONFIG.storageKeyQueue, queueIds);
+  }
+
+  function setWatchLaterState(videoId, isSaved) {
+    if (!videoId) return false;
+    const had = watchLaterIds.has(videoId);
+    if (isSaved && !had) {
+      watchLaterIds.add(videoId);
+      saveWatchLaterIds();
+      return true;
+    }
+    if (!isSaved && had) {
+      watchLaterIds.delete(videoId);
+      saveWatchLaterIds();
+      return true;
+    }
+    return false;
+  }
+
+  function addQueueId(videoId) {
+    if (!videoId) return;
+    if (!queueIds.has(videoId)) {
+      queueIds.add(videoId);
+      saveQueueIds();
+    }
+  }
+
+  function clearQueueIds() {
+    if (queueIds.size > 0) {
+      queueIds.clear();
+      saveQueueIds();
+      scheduleSync(50);
+    }
+  }
+
+  // 別タブでの「後で見る」変更をリアルタイム同期
+  window.addEventListener("storage", (e) => {
+    if (e.key === CONFIG.storageKeyWatchLater) {
+      watchLaterIds = loadIdSet(localStorage, CONFIG.storageKeyWatchLater);
+      scheduleSync();
+    }
+  });
+
+  // ミニプレイヤーを閉じたとき / キューをクリアしたときの検知
+  document.addEventListener(
+    "click",
+    (e) => {
+      const target = e.target instanceof Element ? e.target : null;
+      if (!target) return;
+
+      const btn = target.closest("button");
+      if (!btn) return;
+
+      // ミニプレイヤーの閉じるボタン
+      if (btn.closest("ytd-miniplayer")) {
+        const label = (btn.getAttribute("aria-label") || "").toLowerCase();
+        if (
+          btn.classList.contains("ytp-miniplayer-close-button") ||
+          label.includes("close") ||
+          label.includes("閉じる")
+        ) {
+          clearQueueIds();
+          return;
+        }
+      }
+
+      // キューパネルの「クリア」ボタン
+      if (btn.closest("ytd-playlist-panel-renderer")) {
+        const text = `${btn.textContent || ""} ${btn.getAttribute("aria-label") || ""}`.toLowerCase();
+        if (text.includes("clear") || text.includes("クリア")) {
+          clearQueueIds();
+        }
+      }
+    },
+    true
+  );
+
+  // --- ショートカット操作ハンドラ ---
 
   window.addEventListener(
     "mousedown",
@@ -168,6 +307,25 @@
     return null;
   }
 
+  function extractVideoId(root) {
+    if (!root) return null;
+
+    // 要素自体の video-id 属性やリンクも確認
+    const directAttrId = root.getAttribute?.("video-id");
+    if (directAttrId && /^[a-zA-Z0-9_-]{11}$/.test(directAttrId)) {
+      return directAttrId;
+    }
+
+    const links = root.querySelectorAll('a[href*="/watch?"], a[href*="/shorts/"]');
+    for (const link of links) {
+      const href = link.getAttribute("href");
+      if (!href) continue;
+      const match = href.match(/(?:\/watch\?(?:.*&)?v=|\/shorts\/)([a-zA-Z0-9_-]{11})/);
+      if (match) return match[1];
+    }
+    return null;
+  }
+
   function simulateClick(el) {
     const target =
       el.querySelector(
@@ -186,6 +344,7 @@
     if (isRunning) return;
     isRunning = true;
 
+    const videoId = extractVideoId(card);
     document.documentElement.classList.add("yt-qq-hide-menu");
 
     try {
@@ -213,12 +372,28 @@
 
       const targetItem = await waitForTargetMenuItem(actionType, CONFIG.menuTimeoutMs);
       if (targetItem) {
+        const isRemovingWl =
+          actionType === "watchLater" && isRemoveWatchLaterMenuItem(targetItem);
+
         simulateClick(targetItem);
-        const msg =
-          actionType === "queue"
-            ? getMsg("addedToQueue", "Added to queue")
+
+        if (actionType === "queue") {
+          addQueueId(videoId);
+          showToast(
+            `✓ ${getMsg("addedToQueue", "Added to queue")}`,
+            clientX,
+            clientY,
+            false
+          );
+        } else {
+          setWatchLaterState(videoId, !isRemovingWl);
+          const msg = isRemovingWl
+            ? getMsg("removedFromWatchLater", "Removed from Watch Later")
             : getMsg("addedToWatchLater", "Saved to Watch Later");
-        showToast(`✓ ${msg}`, clientX, clientY, false);
+          showToast(`✓ ${msg}`, clientX, clientY, false);
+        }
+
+        scheduleSync(60);
       } else {
         closeOpenMenu();
         showToast(getMsg("actionFailed", "Option not available"), clientX, clientY, true);
@@ -235,6 +410,20 @@
         isRunning = false;
       }, 200);
     }
+  }
+
+  function isRemoveWatchLaterMenuItem(item) {
+    const data = item.data || item.__data?.data;
+    const actions = data?.serviceEndpoint?.playlistEditEndpoint?.actions;
+    if (Array.isArray(actions)) {
+      const hasRemove = actions.some((a) =>
+        String(a?.action || "").includes("REMOVE")
+      );
+      if (hasRemove) return true;
+    }
+
+    const combinedText = `${item.textContent || ""} ${item.getAttribute("aria-label") || ""}`.toLowerCase();
+    return KEYWORDS.removeHints.some((hint) => combinedText.includes(hint));
   }
 
   function getMsg(key, fallback) {
@@ -425,4 +614,243 @@
       setTimeout(() => toast.remove(), 200);
     }, 1100);
   }
+
+  // --- キュー＆後で見るの検知・バッジ表示処理 ---
+
+  function isWatchLaterPlaylistPage() {
+    if (location.pathname !== "/playlist") return false;
+    return new URLSearchParams(location.search).get("list") === "WL";
+  }
+
+  function syncQueueFromDom() {
+    const domQueueIds = new Set();
+    let hasRenderedQueuePanel = false;
+
+    const urlParams = new URLSearchParams(location.search);
+    const isRegularPlaylist =
+      urlParams.has("list") && urlParams.get("list") !== "WL";
+
+    const panels = document.querySelectorAll(
+      "ytd-miniplayer ytd-playlist-panel-renderer, ytd-watch-flexy ytd-playlist-panel-renderer"
+    );
+
+    for (const panel of panels) {
+      if (panel.hasAttribute("hidden")) continue;
+
+      const isMiniplayer = Boolean(panel.closest("ytd-miniplayer"));
+      // 通常のプレイリスト再生ページでなければキューパネルとみなす
+      if (!isMiniplayer && isRegularPlaylist) continue;
+
+      const panelItems = panel.querySelectorAll("ytd-playlist-panel-video-renderer");
+      if (panelItems.length > 0) {
+        hasRenderedQueuePanel = true;
+        for (const item of panelItems) {
+          const id = extractVideoId(item);
+          if (id) domQueueIds.add(id);
+        }
+      }
+    }
+
+    // ミニプレイヤー本体で再生中の動画IDも取得
+    const miniplayer = document.querySelector("ytd-miniplayer");
+    if (miniplayer && !miniplayer.hasAttribute("hidden")) {
+      const activeMiniId = extractVideoId(miniplayer);
+      if (activeMiniId) {
+        domQueueIds.add(activeMiniId);
+      }
+    }
+
+    let changed = false;
+
+    // DOMで見つかったIDを追加
+    for (const id of domQueueIds) {
+      if (!queueIds.has(id)) {
+        queueIds.add(id);
+        changed = true;
+      }
+    }
+
+    // キューパネルのリストが実際に展開・描画されているときだけ、リストから消えた動画を削除する
+    // （パネルが折りたたまれているときは既存の記憶を消さない）
+    if (hasRenderedQueuePanel && domQueueIds.size > 0) {
+      for (const savedId of Array.from(queueIds)) {
+        if (!domQueueIds.has(savedId)) {
+          queueIds.delete(savedId);
+          changed = true;
+        }
+      }
+    }
+
+    if (changed) {
+      saveQueueIds();
+    }
+
+    return queueIds;
+  }
+
+  function syncWatchLaterFromDom() {
+    let changed = false;
+
+    // 1. 「後で見る」ページを開いているとき、画面内の動画IDを同期
+    if (isWatchLaterPlaylistPage()) {
+      const currentPageIds = new Set();
+      const playlistItems = document.querySelectorAll(
+        "ytd-browse ytd-playlist-video-renderer"
+      );
+
+      for (const item of playlistItems) {
+        const id = extractVideoId(item);
+        if (!id) continue;
+        currentPageIds.add(id);
+        if (!watchLaterIds.has(id)) {
+          watchLaterIds.add(id);
+          changed = true;
+        }
+      }
+
+      // WLページ上で先ほどまで見えていたのにDOMから消えた動画（ユーザーが削除した動画）を反映
+      if (previousWlPageIds.size > 0 && currentPageIds.size > 0) {
+        for (const prevId of previousWlPageIds) {
+          if (!currentPageIds.has(prevId) && watchLaterIds.has(prevId)) {
+            watchLaterIds.delete(prevId);
+            changed = true;
+          }
+        }
+      }
+      previousWlPageIds = currentPageIds;
+    } else {
+      previousWlPageIds.clear();
+    }
+
+    // 2. サムネイルホバー時の「後で見る」トグルボタン状態から自動同期
+    const toggleButtons = document.querySelectorAll(
+      "ytd-thumbnail-overlay-toggle-button-renderer"
+    );
+    for (const toggle of toggleButtons) {
+      const card = toggle.closest(VIDEO_CARD_SELECTORS);
+      if (!card) continue;
+      const id = extractVideoId(card);
+      if (!id) continue;
+
+      const btn = toggle.querySelector("button, #button");
+      const isToggled =
+        toggle.hasAttribute("toggled") ||
+        btn?.getAttribute("aria-pressed") === "true";
+
+      if (isToggled && !watchLaterIds.has(id)) {
+        watchLaterIds.add(id);
+        changed = true;
+      }
+    }
+
+    if (changed) {
+      saveWatchLaterIds();
+    }
+  }
+
+  function findBadgeHost(card) {
+    for (const selector of THUMBNAIL_HOST_SELECTORS) {
+      const host = card.querySelector(selector);
+      if (host) return host;
+    }
+    return card;
+  }
+
+  function renderCardBadges(card, inQueue, inWatchLater) {
+    const stateKey = `${inQueue ? 1 : 0}:${inWatchLater ? 1 : 0}`;
+    if (card.dataset.ytQqBadgeState === stateKey) {
+      if (!inQueue && !inWatchLater) return;
+      if (card.querySelector(".yt-qq-badges")) return;
+    }
+
+    card.dataset.ytQqBadgeState = stateKey;
+
+    const existing = card.querySelector(".yt-qq-badges");
+    if (!inQueue && !inWatchLater) {
+      if (existing) existing.remove();
+      return;
+    }
+
+    const host = findBadgeHost(card);
+    if (!host) return;
+
+    if (getComputedStyle(host).position === "static") {
+      host.classList.add("yt-qq-badge-host");
+    }
+
+    const container = existing || document.createElement("div");
+    container.className = "yt-qq-badges";
+    container.textContent = "";
+
+    if (inQueue) {
+      const badge = document.createElement("span");
+      badge.className = "yt-qq-badge yt-qq-badge--queue";
+      badge.textContent = getMsg("badgeQueue", "In Queue");
+      container.appendChild(badge);
+    }
+
+    if (inWatchLater) {
+      const badge = document.createElement("span");
+      badge.className = "yt-qq-badge yt-qq-badge--wl";
+      badge.textContent = getMsg("badgeWatchLater", "Watch Later");
+      container.appendChild(badge);
+    }
+
+    if (!existing) {
+      host.appendChild(container);
+    }
+  }
+
+  function syncBadgesOnPage() {
+    syncWatchLaterFromDom();
+    const activeQueueIds = syncQueueFromDom();
+    const onWlPage = isWatchLaterPlaylistPage();
+
+    const cards = document.querySelectorAll(VIDEO_CARD_SELECTORS);
+    for (const card of cards) {
+      // キューパネル自体のリストアイテムにはバッジを出さない
+      if (card.closest("ytd-playlist-panel-renderer")) {
+        renderCardBadges(card, false, false);
+        continue;
+      }
+
+      const videoId = extractVideoId(card);
+      if (!videoId) {
+        renderCardBadges(card, false, false);
+        continue;
+      }
+
+      const inQueue = activeQueueIds.has(videoId);
+      const inWatchLater = !onWlPage && watchLaterIds.has(videoId);
+
+      renderCardBadges(card, inQueue, inWatchLater);
+    }
+  }
+
+  function scheduleSync(delayMs = CONFIG.syncDebounceMs) {
+    if (syncTimer) return;
+    syncTimer = setTimeout(() => {
+      syncTimer = null;
+      syncBadgesOnPage();
+    }, delayMs);
+  }
+
+  // DOM変更・属性変更・YouTube SPA遷移を監視
+  const observer = new MutationObserver(() => {
+    scheduleSync();
+  });
+
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    attributeFilter: ["hidden", "active", "aria-hidden"]
+  });
+
+  window.addEventListener("yt-navigate-finish", () => {
+    scheduleSync(100);
+  });
+
+  // 初回実行
+  scheduleSync(100);
 })();

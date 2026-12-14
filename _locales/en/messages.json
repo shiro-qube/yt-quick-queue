@@ -11,7 +11,16 @@
   "addedToWatchLater": {
     "message": "Saved to Watch Later"
   },
+  "removedFromWatchLater": {
+    "message": "Removed from Watch Later"
+  },
   "actionFailed": {
     "message": "Option not available for this video"
+  },
+  "badgeQueue": {
+    "message": "In Queue"
+  },
+  "badgeWatchLater": {
+    "message": "Watch Later"
   }
 }
