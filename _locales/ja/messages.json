@@ -11,16 +11,7 @@
   "addedToWatchLater": {
     "message": "「後で見る」に保存しました"
   },
-  "removedFromWatchLater": {
-    "message": "「後で見る」から削除しました"
-  },
   "actionFailed": {
     "message": "この動画では操作できません"
-  },
-  "badgeQueue": {
-    "message": "キュー登録済み"
-  },
-  "badgeWatchLater": {
-    "message": "「後で見る」登録済み"
   }
 }
