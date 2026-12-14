@@ -111,13 +111,11 @@
   let lastHandledTimestamp = 0;
   let suppressNextAltKeyup = false;
 
-  // 状態管理用
   let watchLaterIds = loadIdSet(localStorage, CONFIG.storageKeyWatchLater);
   let queueIds = loadIdSet(sessionStorage, CONFIG.storageKeyQueue);
   let previousWlPageIds = new Set();
   let syncTimer = null;
 
-  // --- ストレージ管理 ---
 
   function loadIdSet(storage, key) {
     try {
@@ -134,7 +132,6 @@
     try {
       storage.setItem(key, JSON.stringify(Array.from(set)));
     } catch {
-      // ストレージ制限時はメモリ上のみ維持
     }
   }
 
@@ -178,7 +175,6 @@
     }
   }
 
-  // 別タブでの「後で見る」変更をリアルタイム同期
   window.addEventListener("storage", (e) => {
     if (e.key === CONFIG.storageKeyWatchLater) {
       watchLaterIds = loadIdSet(localStorage, CONFIG.storageKeyWatchLater);
@@ -186,7 +182,6 @@
     }
   });
 
-  // ミニプレイヤーを閉じたとき / キューをクリアしたときの検知
   document.addEventListener(
     "click",
     (e) => {
@@ -196,7 +191,6 @@
       const btn = target.closest("button");
       if (!btn) return;
 
-      // ミニプレイヤーの閉じるボタン
       if (btn.closest("ytd-miniplayer")) {
         const label = (btn.getAttribute("aria-label") || "").toLowerCase();
         if (
@@ -209,7 +203,6 @@
         }
       }
 
-      // キューパネルの「クリア」ボタン
       if (btn.closest("ytd-playlist-panel-renderer")) {
         const text = `${btn.textContent || ""} ${btn.getAttribute("aria-label") || ""}`.toLowerCase();
         if (text.includes("clear") || text.includes("クリア")) {
@@ -220,7 +213,6 @@
     true
   );
 
-  // --- ショートカット操作ハンドラ ---
 
   window.addEventListener(
     "mousedown",
@@ -310,7 +302,6 @@
   function extractVideoId(root) {
     if (!root) return null;
 
-    // 要素自体の video-id 属性やリンクも確認
     const directAttrId = root.getAttribute?.("video-id");
     if (directAttrId && /^[a-zA-Z0-9_-]{11}$/.test(directAttrId)) {
       return directAttrId;
@@ -615,7 +606,6 @@
     }, 1100);
   }
 
-  // --- キュー＆後で見るの検知・バッジ表示処理 ---
 
   function isWatchLaterPlaylistPage() {
     if (location.pathname !== "/playlist") return false;
@@ -638,7 +628,6 @@
       if (panel.hasAttribute("hidden")) continue;
 
       const isMiniplayer = Boolean(panel.closest("ytd-miniplayer"));
-      // 通常のプレイリスト再生ページでなければキューパネルとみなす
       if (!isMiniplayer && isRegularPlaylist) continue;
 
       const panelItems = panel.querySelectorAll("ytd-playlist-panel-video-renderer");
@@ -651,7 +640,6 @@
       }
     }
 
-    // ミニプレイヤー本体で再生中の動画IDも取得
     const miniplayer = document.querySelector("ytd-miniplayer");
     if (miniplayer && !miniplayer.hasAttribute("hidden")) {
       const activeMiniId = extractVideoId(miniplayer);
@@ -662,7 +650,6 @@
 
     let changed = false;
 
-    // DOMで見つかったIDを追加
     for (const id of domQueueIds) {
       if (!queueIds.has(id)) {
         queueIds.add(id);
@@ -670,8 +657,6 @@
       }
     }
 
-    // キューパネルのリストが実際に展開・描画されているときだけ、リストから消えた動画を削除する
-    // （パネルが折りたたまれているときは既存の記憶を消さない）
     if (hasRenderedQueuePanel && domQueueIds.size > 0) {
       for (const savedId of Array.from(queueIds)) {
         if (!domQueueIds.has(savedId)) {
@@ -691,7 +676,6 @@
   function syncWatchLaterFromDom() {
     let changed = false;
 
-    // 1. 「後で見る」ページを開いているとき、画面内の動画IDを同期
     if (isWatchLaterPlaylistPage()) {
       const currentPageIds = new Set();
       const playlistItems = document.querySelectorAll(
@@ -708,7 +692,6 @@
         }
       }
 
-      // WLページ上で先ほどまで見えていたのにDOMから消えた動画（ユーザーが削除した動画）を反映
       if (previousWlPageIds.size > 0 && currentPageIds.size > 0) {
         for (const prevId of previousWlPageIds) {
           if (!currentPageIds.has(prevId) && watchLaterIds.has(prevId)) {
@@ -722,7 +705,6 @@
       previousWlPageIds.clear();
     }
 
-    // 2. サムネイルホバー時の「後で見る」トグルボタン状態から自動同期
     const toggleButtons = document.querySelectorAll(
       "ytd-thumbnail-overlay-toggle-button-renderer"
     );
@@ -808,7 +790,6 @@
 
     const cards = document.querySelectorAll(VIDEO_CARD_SELECTORS);
     for (const card of cards) {
-      // キューパネル自体のリストアイテムにはバッジを出さない
       if (card.closest("ytd-playlist-panel-renderer")) {
         renderCardBadges(card, false, false);
         continue;
@@ -835,7 +816,6 @@
     }, delayMs);
   }
 
-  // DOM変更・属性変更・YouTube SPA遷移を監視
   const observer = new MutationObserver(() => {
     scheduleSync();
   });
@@ -851,6 +831,5 @@
     scheduleSync(100);
   });
 
-  // 初回実行
   scheduleSync(100);
 })();
