@@ -82,6 +82,42 @@
   let isRunning = false;
   let lastHandledTimestamp = 0;
   let suppressNextAltKeyup = false;
+  let lastUserScrollInputTime = 0;
+
+  const markUserScrollInput = () => {
+    lastUserScrollInputTime = Date.now();
+  };
+
+  window.addEventListener("wheel", markUserScrollInput, {
+    passive: true,
+    capture: true
+  });
+  window.addEventListener("touchstart", markUserScrollInput, {
+    passive: true,
+    capture: true
+  });
+  window.addEventListener("touchmove", markUserScrollInput, {
+    passive: true,
+    capture: true
+  });
+  window.addEventListener(
+    "keydown",
+    (e) => {
+      if (
+        ["ArrowUp", "ArrowDown", "PageUp", "PageDown", "Home", "End", " "].includes(
+          e.key
+        )
+      ) {
+        markUserScrollInput();
+      }
+    },
+    { passive: true, capture: true }
+  );
+
+  window.addEventListener("yt-navigate-start", () => {
+    document.documentElement.classList.remove("yt-qq-hide-menu");
+    isRunning = false;
+  });
 
   window.addEventListener(
     "mousedown",
@@ -142,6 +178,67 @@
     true
   );
 
+  function createScrollGuard() {
+    const lockedX = window.scrollX;
+    const lockedY = window.scrollY;
+    let active = true;
+
+    const restoreScrollIfUnintended = () => {
+      if (!active) return;
+      if (Date.now() - lastUserScrollInputTime < 200) return;
+
+      if (window.scrollX !== lockedX || window.scrollY !== lockedY) {
+        window.scrollTo({
+          left: lockedX,
+          top: lockedY,
+          behavior: "instant"
+        });
+      }
+    };
+
+    window.addEventListener("scroll", restoreScrollIfUnintended, {
+      passive: true,
+      capture: true
+    });
+
+    return {
+      restoreNow: restoreScrollIfUnintended,
+      release() {
+        active = false;
+        window.removeEventListener("scroll", restoreScrollIfUnintended, true);
+      }
+    };
+  }
+
+  function clearCardSelection(card, menuBtn, hadSelectionBefore) {
+    if (menuBtn instanceof HTMLElement && document.activeElement === menuBtn) {
+      menuBtn.blur();
+    }
+    if (
+      document.activeElement instanceof HTMLElement &&
+      card.contains(document.activeElement)
+    ) {
+      document.activeElement.blur();
+    }
+
+    const bubbleOpts = { bubbles: true, cancelable: true, view: window };
+    const nonBubbleOpts = { bubbles: false, cancelable: true, view: window };
+
+    if (menuBtn instanceof Element) {
+      menuBtn.dispatchEvent(new MouseEvent("mouseout", bubbleOpts));
+      menuBtn.dispatchEvent(new MouseEvent("mouseleave", nonBubbleOpts));
+    }
+    card.dispatchEvent(new MouseEvent("mouseout", bubbleOpts));
+    card.dispatchEvent(new MouseEvent("mouseleave", nonBubbleOpts));
+
+    if (!hadSelectionBefore) {
+      const selection = window.getSelection();
+      if (selection && !selection.isCollapsed) {
+        selection.removeAllRanges();
+      }
+    }
+  }
+
   function findVideoCard(target, clientX, clientY) {
     if (target instanceof Element) {
       const direct = target.closest(VIDEO_CARD_SELECTORS);
@@ -186,28 +283,28 @@
     if (isRunning) return;
     isRunning = true;
 
+    const scrollGuard = createScrollGuard();
+    const initialSelection = window.getSelection();
+    const hadSelectionBefore = Boolean(
+      initialSelection && !initialSelection.isCollapsed
+    );
+    let menuBtn = null;
+
     document.documentElement.classList.add("yt-qq-hide-menu");
 
     try {
       card.dispatchEvent(new MouseEvent("mouseenter", { bubbles: true }));
       card.dispatchEvent(new MouseEvent("mouseover", { bubbles: true }));
 
-      const menuBtn = await waitForMenuButton(card, 500);
+      menuBtn = await waitForMenuButton(card, 500);
       if (!menuBtn) {
         showToast(getMsg("actionFailed", "Option not available"), clientX, clientY, true);
         return;
       }
 
-      document.querySelectorAll(POPUP_MENU_ITEM_SELECTORS).forEach((el) => {
-        const dropdown = el.closest("tp-yt-iron-dropdown");
-        if (
-          dropdown &&
-          (dropdown.style.display === "none" ||
-            dropdown.getAttribute("aria-hidden") === "true")
-        ) {
-          el.dataset.ytQqStale = "1";
-        }
-      });
+      if (menuBtn instanceof HTMLElement) {
+        menuBtn.focus({ preventScroll: true });
+      }
 
       simulateClick(menuBtn);
 
@@ -227,13 +324,19 @@
       closeOpenMenu();
       console.error("[YT Quick Queue] Error:", err);
     } finally {
+      clearCardSelection(card, menuBtn, hadSelectionBefore);
+
       setTimeout(() => {
+        clearCardSelection(card, menuBtn, hadSelectionBefore);
+      }, 120);
+
+      setTimeout(() => {
+        clearCardSelection(card, menuBtn, hadSelectionBefore);
+        scrollGuard.restoreNow();
+        scrollGuard.release();
         document.documentElement.classList.remove("yt-qq-hide-menu");
-        document
-          .querySelectorAll("[data-yt-qq-stale]")
-          .forEach((el) => delete el.dataset.ytQqStale);
         isRunning = false;
-      }, 200);
+      }, 260);
     }
   }
 
@@ -295,11 +398,13 @@
             continue;
           }
 
-          const dropdown = item.closest("tp-yt-iron-dropdown");
+          const container = item.closest(
+            "tp-yt-iron-dropdown, yt-contextual-sheet-layout, yt-sheet-view-model"
+          );
           if (
-            dropdown &&
-            (dropdown.style.display === "none" ||
-              dropdown.getAttribute("aria-hidden") === "true")
+            container &&
+            (container.style.display === "none" ||
+              container.getAttribute("aria-hidden") === "true")
           ) {
             continue;
           }
@@ -394,14 +499,21 @@
   }
 
   function closeOpenMenu() {
-    document.dispatchEvent(
-      new KeyboardEvent("keydown", {
-        key: "Escape",
-        code: "Escape",
-        keyCode: 27,
-        bubbles: true
-      })
+    const backdrop = document.querySelector("tp-yt-iron-overlay-backdrop.opened");
+    if (backdrop instanceof HTMLElement) {
+      backdrop.click();
+      return;
+    }
+
+    const openDropdown = document.querySelector(
+      'ytd-popup-container tp-yt-iron-dropdown:not([aria-hidden="true"]), ytd-popup-container yt-contextual-sheet-layout, ytd-popup-container yt-sheet-view-model'
     );
+    if (openDropdown) {
+      const opts = { bubbles: true, cancelable: true, view: window };
+      document.body.dispatchEvent(new MouseEvent("mousedown", opts));
+      document.body.dispatchEvent(new MouseEvent("mouseup", opts));
+      document.body.click();
+    }
   }
 
   function showToast(message, x, y, isError) {
